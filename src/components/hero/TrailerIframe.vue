@@ -1,5 +1,6 @@
 <template>
     <iframe
+        sandbox="allow-scripts allow-same-origin allow-presentation"
         v-if="visible && src"
         :ref="onRef"
         class="trailer-iframe"

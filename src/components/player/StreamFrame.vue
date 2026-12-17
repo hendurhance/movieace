@@ -8,11 +8,12 @@
         />
 
         <div class="stream-frame__stage">
-            <div class="stream-frame__player">
+            <div ref="playerEl" class="stream-frame__player">
                 <iframe
                     v-if="embedUrl && !hasError"
                     ref="frameEl"
-                    :src="embedUrl"
+                    :key="loadCount"
+                    :src="frameUrl"
                     :title="title"
                     class="stream-frame__iframe"
                     allow="autoplay *; fullscreen *; encrypted-media *; picture-in-picture *"
@@ -38,6 +39,8 @@
                     </p>
                     <button type="button" class="stream-frame__retry" @click="retry">Reload</button>
                 </div>
+
+                <slot name="overlay" :is-covered="isFrameFullscreen" :keep-fullscreen="keepFullscreen" />
             </div>
         </div>
     </div>
@@ -45,9 +48,10 @@
 
 <script lang="ts">
 import { computed, defineComponent, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useEventListener, useIntervalFn } from '@vueuse/core';
 import { useWebImage } from '../../utils/useWebImage';
 import { useAmbientColor } from '../../composables/useAmbientColor';
-import { startProgressTracking } from '../../composables/useProgress';
+import { playback, startProgressTracking } from '../../composables/useProgress';
 
 export default defineComponent({
     name: 'StreamFrame',
@@ -61,11 +65,15 @@ export default defineComponent({
         season: { type: Number, default: 0 },
         episode: { type: Number, default: 0 }
     },
-    setup(props) {
+    setup(props, { slots }) {
         const rootRef = ref<HTMLElement | null>(null);
         const frameEl = ref<HTMLIFrameElement | null>(null);
+        const playerEl = ref<HTMLElement | null>(null);
+        const isFrameFullscreen = ref(false);
         const isLoading = ref(true);
         const hasError = ref(false);
+        const frameUrl = ref(props.embedUrl);
+        const loadCount = ref(0);
 
         const ambientPath = computed(() => props.backdropPath || props.posterPath || null);
         useAmbientColor(ambientPath, rootRef);
@@ -94,6 +102,31 @@ export default defineComponent({
             }
         };
 
+        /** Hands fullscreen from the iframe to its wrapper, so it outlives the iframe. */
+        const keepFullscreen = async () => {
+            if (!isFrameFullscreen.value) return;
+            try {
+                await playerEl.value?.requestFullscreen();
+            } catch {
+                // Browsers refuse this without a recent click or key press.
+            }
+        };
+
+        // Two checks in a row, so a click on the player's own exit button lands first.
+        let wasActive = false;
+        const activityCheck = useIntervalFn(() => {
+            const isActive = navigator.userActivation?.isActive ?? false;
+            if (isActive && wasActive) keepFullscreen();
+            wasActive = isActive;
+        }, 1000, { immediate: false });
+
+        useEventListener(document, 'fullscreenchange', () => {
+            isFrameFullscreen.value = !!frameEl.value && document.fullscreenElement === frameEl.value;
+            wasActive = false;
+            if (isFrameFullscreen.value && slots.overlay) activityCheck.resume();
+            else activityCheck.pause();
+        });
+
         let stopTracking: (() => void) | null = null;
 
         const startTrackingIfNeeded = () => {
@@ -103,6 +136,7 @@ export default defineComponent({
             }
             if (props.mediaId && props.embedUrl) {
                 stopTracking = startProgressTracking(
+                    () => frameEl.value?.contentWindow || null,
                     props.mediaId,
                     props.mediaType,
                     props.mediaType === 'tv' ? props.season : undefined,
@@ -148,6 +182,14 @@ export default defineComponent({
             () => props.embedUrl,
             (next, prev) => {
                 if (next && next !== prev) {
+                    const switchedTo = playback.value?.switchedTo;
+                    if (switchedTo?.isPlaying && switchedTo.season === props.season && switchedTo.episode === props.episode) {
+                        // The player is already playing this episode.
+                        startTrackingIfNeeded();
+                        return;
+                    }
+                    frameUrl.value = next;
+                    loadCount.value++;
                     isLoading.value = true;
                     hasError.value = false;
                     startMessages();
@@ -181,8 +223,13 @@ export default defineComponent({
         return {
             rootRef,
             frameEl,
+            playerEl,
+            isFrameFullscreen,
+            keepFullscreen,
             isLoading,
             hasError,
+            frameUrl,
+            loadCount,
             loadingLabel,
             ambientImage,
             onLoad,
@@ -245,6 +292,22 @@ export default defineComponent({
             0 0 60px rgba(var(--ambient), 0.18),
             0 0 0 1px var(--rule);
         transition: box-shadow var(--dur-slow) var(--ease-out);
+
+        &:fullscreen {
+            width: 100%;
+            height: 100%;
+            aspect-ratio: auto;
+            border-radius: 0;
+        }
+
+        // The iframe stays fullscreen underneath until the next episode replaces it.
+        &:fullscreen:has(iframe:fullscreen) {
+            background: transparent;
+            pointer-events: none;
+
+            &::backdrop { background: transparent; }
+            > * { pointer-events: auto; }
+        }
     }
 
     &__iframe {

@@ -11,6 +11,7 @@
             <div class="trailer-dialog__stage">
                 <div v-if="activeEmbed" class="trailer-dialog__frame">
                     <iframe
+                        sandbox="allow-scripts allow-same-origin allow-presentation"
                         :key="activeKey || ''"
                         :src="activeEmbed"
                         title="Trailer"

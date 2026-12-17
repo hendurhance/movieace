@@ -20,13 +20,32 @@ export const watchProgress = useStorage<ProgressMap>('watchProgress', {});
 
 export const isTracking = ref(false);
 
+interface PlayerReport {
+  watched: number;
+  duration: number;
+  ended?: boolean;
+  season?: number;
+  episode?: number;
+}
+
+export interface Playback extends PlayerReport {
+  /** Set when the player moved to another episode by itself. */
+  switchedTo?: { season: number; episode: number; isPlaying: boolean };
+}
+
+/** Live position of the main player, null until it reports one. */
+export const playback = ref<Playback | null>(null);
+
 const TRACKED_ORIGINS: Record<string, string> = {
   'vidlink.pro': 'vidlink',
   'www.vidy.st': 'vidy',
   'cinesrc.st': 'cinesrc',
   'embed.vidrift.net': 'vidrift',
   'player.videasy.net': 'videasy',
+  'player.videasy.to': 'videasy',
   'vidfast.pro': 'vidfast',
+  'vidfast.vc': 'vidfast',
+  'cinemaos.tech': 'cinemaos',
   'player.vidlove.cc': 'vidlove',
   'vidcore.io': 'vidcore',
   'vsembed.ru': 'vidsrc',
@@ -47,46 +66,50 @@ function parseMessage(raw: unknown): Record<string, unknown> | null {
   return null;
 }
 
+function readEpisode(data: Record<string, unknown>): Pick<PlayerReport, 'season' | 'episode'> {
+  const season = Number(data.season);
+  const episode = Number(data.episode);
+  return season && episode ? { season, episode } : {};
+}
+
 function normalizeProgress(
   origin: string,
   data: Record<string, unknown>
-): { watched: number; duration: number } | null {
+): PlayerReport | null {
   const source = TRACKED_ORIGINS[origin];
   if (!source) return null;
 
   switch (source) {
-    case 'vidlink': {
-      if (data.type === 'MEDIA_DATA') {
-        const d = data.data as Record<string, unknown> | undefined;
-        if (d) {
-          const progress = d.progress as Record<string, number> | undefined;
-          if (progress && progress.watched !== undefined && progress.duration !== undefined) {
-            return { watched: progress.watched, duration: progress.duration };
-          }
-        }
-      }
-      if (data.type === 'PLAYER_EVENT') {
-        const d = data.data as Record<string, unknown> | undefined;
-        if (d && d.currentTime !== undefined && d.duration !== undefined) {
-          return { watched: d.currentTime as number, duration: d.duration as number };
-        }
-      }
-      break;
-    }
+    case 'vidy':
+    case 'vidlink':
+    case 'vidfast':
+    case 'vidlove':
+    case 'vidcore':
+    case 'cinemaos':
+    case 'anyembed': {
+      const d = data.data as Record<string, unknown> | undefined;
+      if (data.type !== 'PLAYER_EVENT' || !d) break;
+      if (d.event !== 'timeupdate' && d.event !== 'ended') break;
 
-    case 'vidy': {
-      if (data.type === 'PLAYER_EVENT') {
-        const d = data.data as Record<string, unknown> | undefined;
-        if (d && d.timestamp !== undefined && d.duration !== undefined) {
-          return { watched: d.timestamp as number, duration: d.duration as number };
-        }
-      }
-      break;
+      const watched = d.timestamp ?? d.currentTime;
+      if (watched === undefined || d.duration === undefined) break;
+      return {
+        watched: Number(watched),
+        duration: Number(d.duration),
+        ended: d.event === 'ended',
+        ...readEpisode(d)
+      };
     }
 
     case 'vidrift': {
+      // Sent several seconds before the new episode reports its position.
+      if (data.type === 'vidrift:episode') return { watched: 0, duration: 0, ...readEpisode(data) };
       if (data.type === 'vidrift:progress' && data.currentTime !== undefined && data.duration !== undefined) {
-        return { watched: data.currentTime as number, duration: data.duration as number };
+        return {
+          watched: data.currentTime as number,
+          duration: data.duration as number,
+          ...readEpisode(data)
+        };
       }
       break;
     }
@@ -111,30 +134,6 @@ function normalizeProgress(
       break;
     }
 
-    case 'vidfast': {
-      if (data.type === 'MEDIA_DATA') {
-        const d = data.data as Record<string, unknown> | undefined;
-        if (d) {
-          const progress = d.progress as Record<string, number> | undefined;
-          if (progress && progress.watched !== undefined && progress.duration !== undefined) {
-            return { watched: progress.watched, duration: progress.duration };
-          }
-        }
-      }
-      break;
-    }
-
-    case 'vidlove':
-    case 'vidcore': {
-      if (data.type === 'PLAYER_EVENT') {
-        const d = data.data as Record<string, unknown> | undefined;
-        if (d && d.event === 'timeupdate' && d.currentTime !== undefined && d.duration !== undefined) {
-          return { watched: d.currentTime as number, duration: d.duration as number };
-        }
-      }
-      break;
-    }
-
     case 'vidsrc': {
       if (data.event === 'time') {
         const time = data.data as number | undefined;
@@ -145,19 +144,20 @@ function normalizeProgress(
       }
       break;
     }
-
-    case 'anyembed': {
-      if (data.type === 'PLAYER_EVENT') {
-        const d = data.data as Record<string, unknown> | undefined;
-        if (d && d.event === 'timeupdate' && d.currentTime !== undefined && d.duration !== undefined) {
-          return { watched: d.currentTime as number, duration: d.duration as number };
-        }
-      }
-      break;
-    }
   }
 
   return null;
+}
+
+/** Some servers report from a frame nested inside the one we embed. */
+function isFromFrame(source: MessageEventSource | null, frame: Window | null): boolean {
+  let current = source as Window | null;
+  while (current && frame) {
+    if (current === frame) return true;
+    if (current === current.parent) return false;
+    current = current.parent;
+  }
+  return false;
 }
 
 function buildKey(
@@ -248,19 +248,22 @@ export function listProgress(): TitleProgress[] {
 }
 
 export function startProgressTracking(
+  getFrame: () => Window | null,
   mediaId: string | number,
   type: 'movie' | 'tv',
   season?: number,
   episode?: number
 ): () => void {
   isTracking.value = true;
+  playback.value = null;
 
+  let startedEpisode = false;
   const resumeAt = getResumeTimestamp(mediaId, type, season, episode);
   let resumePending = resumeAt > 0;
 
   const handler = (event: MessageEvent) => {
     const origin = event.origin?.replace(/^https?:\/\//, '') || '';
-    if (!TRACKED_ORIGINS[origin]) return;
+    if (!TRACKED_ORIGINS[origin] || !isFromFrame(event.source, getFrame())) return;
 
     const data = parseMessage(event.data);
     if (!data) return;
@@ -277,6 +280,28 @@ export function startProgressTracking(
       return;
     }
 
+    const isOtherEpisode = type === 'tv' && progress.season !== undefined &&
+      (progress.season !== season || progress.episode !== episode);
+
+    if (isOtherEpisode) {
+      // Only a move away from the requested episode counts as a switch.
+      if (startedEpisode && !playback.value?.switchedTo) {
+        playback.value = {
+          watched: 0,
+          duration: 0,
+          switchedTo: {
+            season: progress.season!,
+            episode: progress.episode!,
+            // Some players rename the episode but stay stuck at the end of the old video.
+            isPlaying: progress.watched <= progress.duration / 2
+          }
+        };
+      }
+      return;
+    }
+
+    startedEpisode = true;
+    playback.value = progress;
     saveProgress(mediaId, type, progress.watched, progress.duration, season, episode);
   };
 
@@ -285,6 +310,7 @@ export function startProgressTracking(
   return () => {
     window.removeEventListener('message', handler);
     isTracking.value = false;
+    playback.value = null;
   };
 }
 

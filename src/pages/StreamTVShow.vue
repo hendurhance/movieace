@@ -40,7 +40,17 @@
                 media-type="tv"
                 :season="currentSeason"
                 :episode="currentEpisode"
-            />
+            >
+                <template #overlay="{ isCovered, keepFullscreen }">
+                    <NextEpisodeCard
+                        v-if="nextEpisode"
+                        :key="nextEpisode.id"
+                        :episode="nextEpisode"
+                        :is-covered="isCovered"
+                        @play="keepFullscreen().then(playNextEpisode)"
+                    />
+                </template>
+            </StreamFrame>
 
             <section class="watch-stage__rack">
                 <ServerAccordion
@@ -118,7 +128,7 @@
             :season-episodes="seasonEpisodes"
             :next-season-number="nextSeasonNumber"
             :next-season-episodes="nextSeasonEpisodes"
-            @select="onUpNextSelect"
+            @select="goToEpisode"
             @season-change="onUpNextSeasonChange"
         />
     </div>
@@ -142,11 +152,12 @@ import {
     getServers,
     buildStreamUrl
 } from '../composables/useStream';
-import { getResumeTimestamp } from '../composables/useProgress';
+import { getResumeTimestamp, playback } from '../composables/useProgress';
 import { addViewedItem } from '../composables/useHistory';
 import { useWebImage } from '../utils/useWebImage';
 
 import StreamFrame from '../components/player/StreamFrame.vue';
+import NextEpisodeCard from '../components/player/NextEpisodeCard.vue';
 import ErrorState from '../components/feedback/ErrorState.vue';
 import ServerAccordion from '../components/player/ServerAccordion.vue';
 import EpisodeNavigator from '../components/player/EpisodeNavigator.vue';
@@ -158,6 +169,7 @@ export default defineComponent({
     name: 'StreamTVShow',
     components: {
         StreamFrame,
+        NextEpisodeCard,
         ServerAccordion,
         EpisodeNavigator,
         UpNextDrawer,
@@ -201,6 +213,15 @@ export default defineComponent({
             return lastInSeason && lastSeason;
         });
 
+        /** The following episode, or null when there is none out yet. */
+        const nextEpisode = computed(() => {
+            const next = seasonEpisodes.value.find(
+                (ep) => ep.season_number === currentSeason.value && ep.episode_number > currentEpisode.value
+            ) || nextSeasonEpisodes.value.find((ep) => ep.season_number === nextSeasonNumber.value);
+            if (!next || (next.air_date && new Date(next.air_date) > new Date())) return null;
+            return next;
+        });
+
         const resumeTimestamp = ref(0);
 
         // Read the saved position only when the episode or server changes. Deriving it
@@ -210,6 +231,8 @@ export default defineComponent({
             [currentSeason, currentEpisode, () => currentStreamData.value.currentServer],
             () => {
                 resumeTimestamp.value = getResumeTimestamp(showId.value, 'tv', currentSeason.value, currentEpisode.value);
+                // A player that got stuck moving on would reopen the episode at its end.
+                if (playback.value?.switchedTo?.isPlaying === false) resumeTimestamp.value ||= 1;
             },
             { flush: 'sync' }
         );
@@ -420,7 +443,7 @@ export default defineComponent({
             }
         };
 
-        const onUpNextSelect = async (payload: { season: number; episode: number }) => {
+        const goToEpisode = async (payload: { season: number; episode: number }) => {
             if (payload.season !== currentSeason.value) {
                 currentSeason.value = payload.season;
                 currentEpisode.value = payload.episode;
@@ -429,6 +452,14 @@ export default defineComponent({
             } else {
                 changeEpisode(payload.episode);
             }
+        };
+
+        const playNextEpisode = () => {
+            if (!nextEpisode.value) return;
+            goToEpisode({
+                season: nextEpisode.value.season_number,
+                episode: nextEpisode.value.episode_number
+            });
         };
 
         const onUpNextSeasonChange = (next: number) => {
@@ -470,6 +501,10 @@ export default defineComponent({
 
         watch(currentEmbedUrl, registerMiniPlayer);
 
+        watch(() => playback.value?.switchedTo, (episode) => {
+            if (episode) goToEpisode(episode);
+        });
+
         onMounted(() => {
             loadShow();
         });
@@ -497,7 +532,9 @@ export default defineComponent({
             changeEpisode,
             goToPreviousEpisode,
             goToNextEpisode,
-            onUpNextSelect,
+            goToEpisode,
+            playNextEpisode,
+            nextEpisode,
             onUpNextSeasonChange,
             goBack,
             loadError,

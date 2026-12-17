@@ -40,10 +40,9 @@
 
                 <ul v-if="hasUpcoming" class="up-next__list">
                     <li
-                        v-for="(item, idx) in upcoming"
+                        v-for="item in upcoming"
                         :key="item.key"
                         class="up-next__item"
-                        :class="{ 'is-priming': idx === 0 && countingDown }"
                     >
                         <button type="button" class="up-next__row" @click="select(item)">
                             <div class="up-next__still">
@@ -59,9 +58,6 @@
                                         <path d="m8 3 4 3 4-3" />
                                     </svg>
                                 </div>
-                                <span v-if="idx === 0 && countingDown" class="up-next__count">
-                                    {{ countdown }}s
-                                </span>
                             </div>
                             <div class="up-next__body">
                                 <span class="meta up-next__meta">{{ item.code }} · {{ item.label }}</span>
@@ -77,7 +73,7 @@
 
                 <footer class="up-next__foot">
                     <label class="up-next__autoplay">
-                        <input type="checkbox" v-model="autoplay" />
+                        <input type="checkbox" v-model="autoplayNextEpisode" />
                         <span class="meta">Autoplay next episode</span>
                     </label>
                 </footer>
@@ -89,10 +85,11 @@
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, onUnmounted, PropType, ref, watch } from 'vue';
+import { computed, defineComponent, PropType } from 'vue';
 import { useStorage } from '@vueuse/core';
 import { useWebImage } from '../../utils/useWebImage';
 import { Episode } from '../../composables/useTvShows';
+import { autoplayNextEpisode } from '../../composables/useNextEpisode';
 
 export interface UpNextItem {
     key: string;
@@ -112,13 +109,11 @@ export default defineComponent({
         currentEpisode: { type: Number, required: true },
         seasonEpisodes: { type: Array as PropType<Episode[]>, required: true },
         nextSeasonNumber: { type: Number, default: 0 },
-        nextSeasonEpisodes: { type: Array as PropType<Episode[]>, default: () => [] },
-        autoplayCountdown: { type: Number, default: 12 }
+        nextSeasonEpisodes: { type: Array as PropType<Episode[]>, default: () => [] }
     },
     emits: ['select', 'season-change'],
     setup(props, { emit }) {
         const open = useStorage<boolean>('lm:upnext:open', false);
-        const autoplay = useStorage<boolean>('lm:upnext:autoplay', false);
 
         const formatLabel = (ep: Episode) => {
             const air = ep.air_date ? new Date(ep.air_date) : null;
@@ -166,36 +161,7 @@ export default defineComponent({
 
         const hasUpcoming = computed(() => upcoming.value.length > 0);
 
-        const countingDown = ref(false);
-        const countdown = ref(props.autoplayCountdown);
-        let timer: ReturnType<typeof setInterval> | null = null;
-
-        const stopCountdown = () => {
-            if (timer) {
-                clearInterval(timer);
-                timer = null;
-            }
-            countingDown.value = false;
-            countdown.value = props.autoplayCountdown;
-        };
-
-        const startCountdown = () => {
-            stopCountdown();
-            if (!autoplay.value || !hasUpcoming.value) return;
-            countingDown.value = true;
-            countdown.value = props.autoplayCountdown;
-            timer = setInterval(() => {
-                countdown.value -= 1;
-                if (countdown.value <= 0) {
-                    stopCountdown();
-                    const next = upcoming.value[0];
-                    if (next) select(next);
-                }
-            }, 1000);
-        };
-
         const select = (item: UpNextItem) => {
-            stopCountdown();
             if (item.season !== props.currentSeason) {
                 emit('season-change', item.season);
             }
@@ -209,24 +175,11 @@ export default defineComponent({
             return text.slice(0, length).replace(/\s+\S*$/, '') + '…';
         };
 
-        watch(
-            () => [open.value, autoplay.value, hasUpcoming.value],
-            () => {
-                if (open.value && autoplay.value && hasUpcoming.value) startCountdown();
-                else stopCountdown();
-            },
-            { immediate: true }
-        );
-
-        onUnmounted(stopCountdown);
-
         return {
             open,
-            autoplay,
+            autoplayNextEpisode,
             upcoming,
             hasUpcoming,
-            countdown,
-            countingDown,
             select,
             truncate
         };
@@ -368,11 +321,6 @@ export default defineComponent({
         border-radius: var(--r-md);
         box-shadow: inset 0 0 0 1px var(--rule);
         overflow: hidden;
-        transition: box-shadow var(--dur-fast) var(--ease-out);
-
-        &.is-priming {
-            box-shadow: inset 0 0 0 1px rgba(255, 90, 31, 0.45);
-        }
     }
 
     &__row {
@@ -418,17 +366,6 @@ export default defineComponent({
         color: var(--bone-500);
 
         svg { width: 24px; height: 24px; }
-    }
-
-    &__count {
-        position: absolute;
-        inset: 0;
-        display: grid;
-        place-items: center;
-        background: rgba(11, 10, 8, 0.55);
-        font-family: var(--font-mono);
-        font-size: var(--fs-base);
-        color: var(--ember);
     }
 
     &__body {
