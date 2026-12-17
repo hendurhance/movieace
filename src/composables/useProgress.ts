@@ -41,20 +41,20 @@ const TRACKED_ORIGINS: Record<string, string> = {
   'www.vidy.st': 'vidy',
   'cinesrc.st': 'cinesrc',
   'embed.vidrift.net': 'vidrift',
-  'player.videasy.net': 'videasy',
-  'player.videasy.to': 'videasy',
   'vidfast.pro': 'vidfast',
   'vidfast.vc': 'vidfast',
   'cinemaos.tech': 'cinemaos',
-  'player.vidlove.cc': 'vidlove',
+  'player.vidmario.net': 'vidmario',
   'vidcore.io': 'vidcore',
-  'vsembed.ru': 'vidsrc',
+  'vidsrc2.ru': 'vidsrc',
+  'vidsrc.sh': 'vidsrc',
+  'vidsrc.ir': 'vidsrc',
   'anyembed.xyz': 'anyembed'
 };
 
 // These players ignore start-time URL params and only seek when the parent asks.
 const RESUME_MESSAGES: Record<string, (seconds: number) => unknown> = {
-  vidlove: seconds => ({ type: 'seek', time: seconds }),
+  vidmario: seconds => ({ type: 'seek', time: seconds }),
   vidrift: seconds => ({ type: 'vidrift:resume', currentTime: seconds })
 };
 
@@ -83,7 +83,7 @@ function normalizeProgress(
     case 'vidy':
     case 'vidlink':
     case 'vidfast':
-    case 'vidlove':
+    case 'vidmario':
     case 'vidcore':
     case 'cinemaos':
     case 'anyembed': {
@@ -121,28 +121,15 @@ function normalizeProgress(
       break;
     }
 
-    case 'videasy': {
-      if (data.type === 'MEDIA_DATA') {
-        const d = data.data as Record<string, unknown> | undefined;
-        if (d) {
-          const progress = d.progress as Record<string, number> | undefined;
-          if (progress && progress.watched !== undefined && progress.duration !== undefined) {
-            return { watched: progress.watched, duration: progress.duration };
-          }
-        }
-      }
-      break;
-    }
-
     case 'vidsrc': {
-      if (data.event === 'time') {
-        const time = data.data as number | undefined;
-        const duration = data.duration as number | undefined;
-        if (time !== undefined && duration !== undefined && duration > 0) {
-          return { watched: time, duration };
-        }
-      }
-      break;
+      const d = data.data as Record<string, unknown> | undefined;
+      if (data.type !== 'PLAYER_EVENT' || !d?.player_duration) break;
+      return {
+        watched: Number(d.player_progress),
+        duration: Number(d.player_duration),
+        ended: d.player_status === 'completed',
+        ...readEpisode((d.player_info ?? {}) as Record<string, unknown>)
+      };
     }
   }
 

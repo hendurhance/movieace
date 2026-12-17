@@ -25,34 +25,30 @@ export const streamData = useStorage<StreamData>('streamData', defaultStreamData
 
 export const movieServers = ref<Server[]>([
   { name: 'Vidy', urlTemplate: 'https://www.vidy.st/movie/{tmdbId}?color=ff5a1f&autoplay=true' },
-  { name: 'VidEasy', urlTemplate: 'https://player.videasy.net/movie/{tmdbId}?color=#4eb5ff' },
   { name: 'Cinemaos', urlTemplate: 'https://cinemaos.tech/player/{tmdbId}' },
-  { name: 'VidSrc RU', urlTemplate: 'https://vidsrc-embed.ru/embed/movie/{tmdbId}' },
-  { name: 'VidSrc SU', urlTemplate: 'https://vidsrc-embed.su/embed/movie/{tmdbId}' },
-  { name: 'VidSrcMe', urlTemplate: 'https://vidsrcme.su/embed/movie/{tmdbId}' },
+  { name: 'VidSrc RU', urlTemplate: 'https://vidsrc2.ru/embed/movie/{tmdbId}' },
+  { name: 'VidSrc SH', urlTemplate: 'https://vidsrc.sh/embed/movie/{tmdbId}' },
+  { name: 'VidSrc IR', urlTemplate: 'https://vidsrc.ir/embed/movie/{tmdbId}' },
   { name: 'MultiEmbed', urlTemplate: 'https://multiembed.mov/?video_id={tmdbId}&tmdb=1' },
-  { name: 'Rive', urlTemplate: 'https://www.rivestream.app/embed?type=movie&id={tmdbId}' },
   { name: 'VidLink', urlTemplate: 'https://vidlink.pro/movie/{tmdbId}' },
   { name: 'Vidrift', urlTemplate: 'https://embed.vidrift.net/embed/movie/{tmdbId}' },
   { name: 'VidFast', urlTemplate: 'https://vidfast.pro/movie/{tmdbId}' },
-  { name: '111Movies', urlTemplate: 'https://player.vidlove.cc/embed/movie/{tmdbId}' },
+  { name: '111Movies', urlTemplate: 'https://player.vidmario.net/embed/movie/{tmdbId}' },
   { name: 'CineSrc', urlTemplate: 'https://cinesrc.st/embed/movie/{tmdbId}?color=%23ff5a1f' },
   { name: 'Vidcore', urlTemplate: 'https://vidcore.io/movie/{tmdbId}?autoPlay=true&theme=ff5a1f' }
 ]);
 
 export const tvServers = ref<Server[]>([
   { name: 'Vidy', urlTemplate: 'https://www.vidy.st/tv/{externalId}/{season}/{episode}?color=ff5a1f&autoplay=true&nextEpisode=true&episodeSelector=true&autoplayNextEpisode=true' },
-  { name: 'VidEasy', urlTemplate: 'https://player.videasy.net/tv/{externalId}/{season}/{episode}?color=#4eb5ff&nextEpisode=true&autoplayNextEpisode=true&episodeSelector=true' },
   { name: 'Cinemaos', urlTemplate: 'https://cinemaos.tech/player/{externalId}/{season}/{episode}' },
-  { name: 'VidSrc RU', urlTemplate: 'https://vidsrc-embed.ru/embed/tv/{externalId}/{season}/{episode}' },
-  { name: 'VidSrc SU', urlTemplate: 'https://vidsrc-embed.su/embed/tv/{externalId}/{season}/{episode}' },
-  { name: 'VidSrcMe', urlTemplate: 'https://vidsrcme.su/embed/tv/{externalId}/{season}/{episode}' },
+  { name: 'VidSrc RU', urlTemplate: 'https://vidsrc2.ru/embed/tv/{externalId}/{season}/{episode}' },
+  { name: 'VidSrc SH', urlTemplate: 'https://vidsrc.sh/embed/tv/{externalId}/{season}/{episode}' },
+  { name: 'VidSrc IR', urlTemplate: 'https://vidsrc.ir/embed/tv/{externalId}/{season}/{episode}' },
   { name: 'MultiEmbed', urlTemplate: 'https://multiembed.mov/?video_id={externalId}&tmdb=1&s={season}&e={episode}' },
-  { name: 'Rive', urlTemplate: 'https://www.rivestream.app/embed?type=tv&id={externalId}&season={season}&episode={episode}' },
   { name: 'Vidlink', urlTemplate: 'https://vidlink.pro/tv/{externalId}/{season}/{episode}' },
   { name: 'Vidrift', urlTemplate: 'https://embed.vidrift.net/embed/tv/{externalId}/{season}/{episode}' },
   { name: 'VidFast', urlTemplate: 'https://vidfast.pro/tv/{externalId}/{season}/{episode}' },
-  { name: '111Movies', urlTemplate: 'https://player.vidlove.cc/embed/tv/{externalId}/{season}/{episode}' },
+  { name: '111Movies', urlTemplate: 'https://player.vidmario.net/embed/tv/{externalId}/{season}/{episode}' },
   { name: 'CineSrc', urlTemplate: 'https://cinesrc.st/embed/tv/{externalId}?s={season}&e={episode}&color=%23ff5a1f' },
   { name: 'Vidcore', urlTemplate: 'https://vidcore.io/tv/{externalId}/{season}/{episode}?autoPlay=true&theme=ff5a1f&nextButton=true&autoNext=true' }
 ]);
@@ -78,7 +74,7 @@ export function getPreferredStreamData(mediaId: number | string, type: 'movie' |
   if (savedData) {
     currentStreamData.value = {
       currentStreamId: Number(id),
-      currentServer: savedData.serverIndex,
+      currentServer: getServers(savedData.type)[savedData.serverIndex] ? savedData.serverIndex : 0,
       currentType: savedData.type,
       currentSeason: savedData.season,
       currentEpisode: savedData.episode
@@ -194,7 +190,7 @@ export function buildStreamUrl(
       url += `&t=${timestampSeconds}`;
     } else if (serverName === 'vidcore') {
       url += `&startAt=${timestampSeconds}`;
-    } else if (serverName.includes('vidlink') || serverName.includes('vidfast')) {
+    } else if (['vidlink', 'vidfast', 'vidsrc'].some(name => serverName.includes(name))) {
       url += `?startAt=${timestampSeconds}`;
     }
   }
